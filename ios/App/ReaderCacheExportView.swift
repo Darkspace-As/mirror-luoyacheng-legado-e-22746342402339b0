@@ -345,34 +345,36 @@ import BackupCore
                             chapters=Array(all[(range.lowerBound-1)..<range.upperBound])
                         }else{chapters=all}
                         guard !chapters.isEmpty,chapters.count<=4096 else{throw EPUBExportError.missing}
-                        var text=Data((book.title+"\n"+book.author).utf8),bodies:[String:String]=[:],assets:[String:Data]=[:],bytes=0
+                        var bodies:[String:String]=[:],assets:[String:Data]=[:],bytes=0
                         for chapter in chapters{
                             try Task.checkCancellation()
                             let raw:String?
                             if book.isLocalBook{raw=try await repository.localChapterText(bookID:book.id,url:chapter.url)}
                             else{raw=try await repository.offlineChapter(bookID:book.id,url:chapter.url)?.text}
-                            guard let raw else{throw EPUBExportError.missing}
+                            guard let raw,!raw.isEmpty else{continue}
+                            guard raw.utf8.count<=ReaderTextTools.maxBookBytes-bytes else{throw EPUBExportError.limit}
+                            bytes+=raw.utf8.count
                             let value:ChapterContent
                             if let cleanup{value=try TextCleanup.apply(ChapterContent(title:chapter.title,text:raw),preferences:cleanup,bookTitle:book.title,sourceName:records.first{$0.url==book.origin}?.name ?? "本地",sourceURL:book.origin ?? "")}
                             else{value=ChapterContent(title:chapter.title,text:raw)}
-                            guard value.text.utf8.count<=ReaderTextTools.maxBookBytes-bytes else{throw EPUBExportError.limit}
-                            bytes+=value.text.utf8.count
-                            if formatEPUB{bodies[chapter.url]=value.text}
-                            else{try ReaderTextTools.appendChapter(title:omit ? "":value.title,text:value.text,to:&text)}
+                            if !value.text.isEmpty{bodies[chapter.url]=value.text}
                         }
                         if formatEPUB || images{
                             let refs=Set(chapters.flatMap(\.localImageAssets)+(book.localCoverAsset.map{[$0]} ?? []))
-                            guard refs.count<=128 else{throw EPUBExportError.limit}
-                            for key in refs{guard let data=try await repository.localAsset(bookID:book.id,id:key) else{throw EPUBExportError.missing};assets[key]=data}
+                            for key in refs{if let data=try await repository.localAsset(bookID:book.id,id:key){assets[key]=data}}
                         }
+                        let exported:SavedBookExport
+                        if formatEPUB{exported=try BookExport.epub(book:book,chapters:chapters,bodies:bodies,assets:assets,includeChapterHeading:!omit)}
+                        else{exported=try BookExport.plainText(book:book,chapters:chapters,bodies:bodies,includeChapterHeading:!omit)}
                         let data:Data
-                        if formatEPUB{data=try EPUBExporter.build(book:book,chapters:chapters,bodies:bodies,assets:assets,includeChapterHeading:!omit)}
-                        else if utf16{guard let converted=String(data:text,encoding:.utf8)?.data(using:.utf16) else{throw EPUBExportError.invalid};data=converted}
-                        else{data=text}
+                        if utf16 && !formatEPUB{
+                            guard let converted=String(data:exported.data,encoding:.utf8)?.data(using:.utf16) else{throw EPUBExportError.invalid}
+                            data=converted
+                        }else{data=exported.data}
                         let name=safeName(book)+"-"+String(UUID().uuidString.prefix(8))
                         try await write(data,name:name+(formatEPUB ? ".epub":".txt"),folder:folder,dav:dav,client:client)
                         if images{for (i,key) in assets.keys.sorted().enumerated(){if let image=assets[key]{try await write(image,name:name+"-image-\(i+1).jpg",folder:folder,dav:dav,client:client)}}}
-                        reports.append("\(book.title)：已导出")
+                        reports.append(exported.skipped==0 ? "\(book.title)：已导出":"\(book.title)：已导出 \(exported.saved) 章，跳过 \(exported.skipped) 章")
                     }catch is CancellationError{throw CancellationError()}catch{reports.append("\(book.title)：导出未完整完成（章节缺失、范围、文件或服务器错误）")}
                 }
                 status="导出结束 · \(reports.count) 本"

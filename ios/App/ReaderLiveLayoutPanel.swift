@@ -77,15 +77,19 @@ struct ReaderNumberRow:View{
     var body:some View{
         GeometryReader{geo in
             ZStack(alignment:.bottom){
-                Color.black.opacity(0.08).ignoresSafeArea().onTapGesture{
+                Color.black.opacity(0.08).ignoresSafeArea()
+                    .allowsHitTesting(path != [.font])
+                    .onTapGesture{
                     // A tap beside a detailed page must not dismiss its entire
                     // settings stack. The explicit close action remains available.
+                    // The font page stays short so the open chapter remains visible
+                    // and receives the live type change.
                     if path.isEmpty{onClose()}
                 }
                 NavigationStack(path:$path){
                     screen(.root).navigationDestination(for:ReaderLayoutRoute.self){screen($0)}
                 }
-                .frame(height:min(geo.size.height*0.86,760))
+                .frame(height:min(geo.size.height*(path == [.font] ? 0.42:0.86), path == [.font] ? 420:760))
                 .clipShape(RoundedRectangle(cornerRadius:28,style:.continuous))
                 .readerGlass(radius:28).padding(8)
                 .accessibilityAction(.escape){

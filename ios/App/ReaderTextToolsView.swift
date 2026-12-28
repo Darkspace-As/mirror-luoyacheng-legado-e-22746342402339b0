@@ -63,9 +63,8 @@ private struct LocatedMatch:Identifiable{
                 if book.isLocalEPUB{Section("原版排版"){Button("查看原 EPUB 排版、插图与字体"){originalPreview=true}.disabled(work != nil);Text("独立离线预览，不运行书内脚本，不请求外部资源；与文字阅读器进度分离。").font(.caption)}}
                 Section("导出"){
                     if book.isLocalEPUB || book.isLocalText{Button(book.isLocalEPUB ? "原样导出导入时的 EPUB":"原样导出导入时的 TXT"){exportOriginal()}.disabled(work != nil)}
-                    Button("导出完整书籍 TXT"){startExport()}.disabled(work != nil || chapters.isEmpty)
-                    Button("导出完整书籍 EPUB"){startEPUB()}.disabled(work != nil || chapters.isEmpty)
-                    Text("按当前目录导出原始文字；任何章节缺失则停止。EPUB 重建流式排版与本地插图，不保留原 CSS 或原插图位置。TXT 不含图片。").font(.caption).foregroundStyle(.secondary)
+                    Button("导出 TXT"){startExport()}.disabled(work != nil || chapters.isEmpty)
+                    Button("导出 EPUB"){startEPUB()}.disabled(work != nil || chapters.isEmpty)
                 }
                 if work != nil{Button("取消",role:.cancel){work?.cancel()}}
                 if !status.isEmpty{Text(status).font(.caption)}
@@ -155,20 +154,18 @@ private struct LocatedMatch:Identifiable{
                 guard chapters.count<=4096 else{throw EPUBExportError.limit}
                 for chapter in chapters{
                     try Task.checkCancellation()
-                    guard let text=try await body(for:chapter) else{status="未保存章节：\(chapter.title)";return}
+                    guard let text=try await body(for:chapter),!text.isEmpty else{continue}
                     guard text.utf8.count<=ReaderTextTools.maxBookBytes-bytes else{throw EPUBExportError.limit}
                     bodies[chapter.url]=text;bytes+=text.utf8.count
                 }
                 let refs=Set(chapters.flatMap(\.localImageAssets)+(book.localCoverAsset.map{[$0]} ?? []))
-                guard refs.count<=128 else{throw EPUBExportError.limit}
                 for key in refs{
-                    guard let data=try await repository.localAsset(bookID:book.id,id:key) else{throw EPUBExportError.missing}
-                    assets[key]=data
+                    if let data=try await repository.localAsset(bookID:book.id,id:key){assets[key]=data}
                 }
-                let book=book,chapters=chapters
-                let data=try EPUBExporter.build(book:book,chapters:chapters,bodies:bodies,assets:assets)
+                let result=try BookExport.epub(book:book,chapters:chapters,bodies:bodies,assets:assets)
                 try Task.checkCancellation()
-                document=ReaderTXTDocument(data:data);exporting=true;status="请选择保存位置"
+                document=ReaderTXTDocument(data:result.data);exporting=true
+                status=result.skipped==0 ? "请选择保存位置":"已准备 \(result.saved) 章，跳过 \(result.skipped) 章"
             }catch is CancellationError{status="已取消导出"}catch{status="EPUB 导出失败：正文/插图缺失或超出限制"}
         }
     }
@@ -178,15 +175,77 @@ private struct LocatedMatch:Identifiable{
         work=Task{@MainActor in
             defer{work=nil}
             do{
-                var data=Data((book.title+"\n"+book.author).utf8)
+                var bodies:[String:String]=[:]
                 for chapter in chapters{
                     try Task.checkCancellation()
-                    guard let text=try await body(for:chapter) else{status="未保存章节：\(chapter.title)，请完整下载后再导出";return}
-                    try ReaderTextTools.appendChapter(title:chapter.title,text:text,to:&data)
+                    if let text=try await body(for:chapter),!text.isEmpty{bodies[chapter.url]=text}
                 }
+                let result=try BookExport.plainText(book:book,chapters:chapters,bodies:bodies)
                 try Task.checkCancellation()
-                document=ReaderTXTDocument(data:data);exporting=true;status="请选择保存位置"
+                document=ReaderTXTDocument(data:result.data);exporting=true
+                status=result.skipped==0 ? "请选择保存位置":"已准备 \(result.saved) 章，跳过 \(result.skipped) 章"
             }catch is CancellationError{status="已取消导出"}catch{status="导出失败：正文读取失败或超过 32 MiB 上限"}
+        }
+    }
+}
+
+@MainActor struct ReaderExportSheet:View{
+    let book:LibraryRecord
+    let chapters:[ChapterRecord]
+    let repository:SourceRepository
+    @Environment(\.dismiss) private var dismiss
+    @State private var status=""
+    @State private var work:Task<Void,Never>?
+    @State private var exporting=false
+    @State private var exportEPUB=false
+    @State private var document:ReaderTXTDocument?
+    var body:some View{
+        NavigationStack{
+            VStack(spacing:12){
+                Button("TXT"){run(epub:false)}.buttonStyle(.borderedProminent).controlSize(.large).disabled(work != nil || chapters.isEmpty)
+                Button("EPUB"){run(epub:true)}.buttonStyle(.bordered).controlSize(.large).disabled(work != nil || chapters.isEmpty)
+                if work != nil{ProgressView()}
+                if !status.isEmpty{Text(status).font(.footnote).multilineTextAlignment(.center)}
+            }.frame(maxWidth:.infinity,maxHeight:.infinity).padding(24)
+            .navigationTitle("导出").readerThemedNavigation()
+            .toolbar{ToolbarItem(placement:.cancellationAction){Button("关闭"){dismiss()}}}
+            .fileExporter(isPresented:$exporting,document:document,contentType:exportEPUB ? (UTType(filenameExtension:"epub") ?? .data):.plainText,defaultFilename:name){result in
+                status=if case .success=result{"文件已导出"}else{"导出未完成"}
+                document=nil
+            }
+        }.onDisappear{work?.cancel()}
+        .presentationDetents([.medium])
+    }
+    private var name:String{
+        let raw=book.title.components(separatedBy:CharacterSet(charactersIn:"/\\:\u{0}").union(.controlCharacters)).joined(separator:"_").trimmingCharacters(in:.whitespacesAndNewlines)
+        let title=raw.isEmpty ? "阅读":String(raw.prefix(40))
+        return title+(exportEPUB ? ".epub":".txt")
+    }
+    private func text(for chapter:ChapterRecord)async throws->String?{
+        if book.isLocalBook{return try await repository.localChapterText(bookID:book.id,url:chapter.url)}
+        return try await repository.offlineChapter(bookID:book.id,url:chapter.url)?.text
+    }
+    private func run(epub:Bool){
+        guard work==nil else{return}
+        exportEPUB=epub;document=nil;status=""
+        work=Task{@MainActor in
+            defer{work=nil}
+            do{
+                var bodies:[String:String]=[:],assets:[String:Data]=[:]
+                for chapter in chapters{
+                    try Task.checkCancellation()
+                    if let value=try await text(for:chapter),!value.isEmpty{bodies[chapter.url]=value}
+                }
+                if epub{
+                    let refs=Set(chapters.flatMap(\.localImageAssets)+(book.localCoverAsset.map{[$0]} ?? []))
+                    for key in refs{if let data=try await repository.localAsset(bookID:book.id,id:key){assets[key]=data}}
+                }
+                let result=try epub ? BookExport.epub(book:book,chapters:chapters,bodies:bodies,assets:assets):BookExport.plainText(book:book,chapters:chapters,bodies:bodies)
+                try Task.checkCancellation()
+                document=ReaderTXTDocument(data:result.data);exporting=true
+                status=result.skipped==0 ? "请选择保存位置":"已准备 \(result.saved) 章，跳过 \(result.skipped) 章"
+            }catch is CancellationError{status="已取消"}
+            catch{status="没有可导出的正文"}
         }
     }
 }

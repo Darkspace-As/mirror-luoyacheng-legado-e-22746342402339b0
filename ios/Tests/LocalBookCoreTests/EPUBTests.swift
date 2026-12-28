@@ -183,4 +183,28 @@ final class EPUBTests:XCTestCase{
         XCTAssertNil(try store.localAsset(bookID:value.book.id,id:cover))
         XCTAssertNil(try store.originalEPUB(bookID:value.book.id))
     }
+    func testPartialExportKeepsSavedChapters()throws{
+        let book=LibraryRecord(fields:["bookUrl":.string("reader-local://txt/demo"),"name":.string("山间"),"author":.string("林"),
+                                       "origin":.string("reader-local-txt"),"readerLocalFormat":.string("txt"),"readerCoverAsset":.string("missing-cover")])
+        func chapter(_ url:String,_ title:String,_ index:Int64,images:[String]=[])->ChapterRecord{
+            var fields:[String:JSONValue]=["bookUrl":.string(book.id),"url":.string(url),"title":.string(title),"index":.integer(index)]
+            if !images.isEmpty{fields["readerImageAssets"]=.array(images.map{.string($0)})}
+            return ChapterRecord(fields:fields)
+        }
+        let chapters=[chapter("a","一",0,images:["gone"]),chapter("b","二",1)]
+        let text=try BookExport.plainText(book:book,chapters:chapters,bodies:["b":"第二段"])
+        XCTAssertEqual(text.saved,1)
+        XCTAssertEqual(text.skipped,1)
+        let string=String(decoding:text.data,as:UTF8.self)
+        XCTAssertTrue(string.contains("山间") && string.contains("第二段"))
+        XCTAssertFalse(string.contains("第一"))
+        let epub=try BookExport.epub(book:book,chapters:chapters,bodies:["a":"甲","b":"乙"],assets:[:])
+        XCTAssertEqual(epub.saved,2)
+        XCTAssertEqual(epub.skipped,0)
+        let opened=try EPUBImporter.prepare(data:epub.data,fallbackTitle:"x")
+        XCTAssertEqual(opened.chapters.map(\.title),["一","二"])
+        XCTAssertTrue(opened.chapters.allSatisfy{$0.localImageAssets.isEmpty})
+        XCTAssertNil(opened.book.localCoverAsset)
+        XCTAssertThrowsError(try BookExport.plainText(book:book,chapters:chapters,bodies:[:]))
+    }
 }

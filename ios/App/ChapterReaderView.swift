@@ -61,6 +61,7 @@ import LocalBookCore
     @State private var brightnessSheet=false
     @State private var sourceAdvancedSheet=false
     @State private var cacheSheet=false
+    @State private var exportSheet=false
     @State private var directoryTab=0
     @State private var directoryReverse=false
     @State private var directoryQuery=""
@@ -411,6 +412,9 @@ import LocalBookCore
                                 .disabled(onRechapter==nil || work != nil)
                         }
                         Divider()
+                        ReaderMenuButton(title:"导出",symbol:"square.and.arrow.up"){
+                            autoReading=false;readerMenuVisible=false;exportSheet=true
+                        }.disabled(chapters.isEmpty || work != nil)
                         ReaderMenuButton(title:"阅读设置",symbol:"gearshape"){openReaderSettings()}
                     }.accessibilityIdentifier("reader.more")
                 }
@@ -448,6 +452,7 @@ import LocalBookCore
         }
         .sheet(isPresented:$autoPanel){NavigationStack{Form{ReaderNumberRow(title:"翻页间隔",value:Binding(get:{preferences.controls.interval},set:{preferences.controls.interval=$0}),range:5...120,unit:" 秒");Toggle("跨章",isOn:Binding(get:{preferences.controls.crossChapter},set:{preferences.controls.crossChapter=$0}));Button(autoReading ? "停止":"开始"){autoReading.toggle();autoPanel=false}}.navigationTitle("自动翻页").readerThemedNavigation().toolbar{ToolbarItem(placement:.cancellationAction){Button("关闭"){autoPanel=false}}}}}
         .sheet(isPresented:$cacheSheet){NavigationStack{OfflineDownloadView(book:currentBook ?? book,chapters:chapters,source:source,repository:repository,transport:transport,cache:cache)}}
+        .sheet(isPresented:$exportSheet){ReaderExportSheet(book:currentBook ?? book,chapters:chapters,repository:repository)}
         .sheet(isPresented:$archiveSheet){ReaderArchiveView(book:currentBook ?? book,currentText:content?.text,currentChapter:chapter,digest:digest,onRestore:{item in enqueue(position:nil,bookmark:.addAnnotation(item))},onBookmark:{item in enqueue(position:nil,bookmark:.add(item))})}
 
     }

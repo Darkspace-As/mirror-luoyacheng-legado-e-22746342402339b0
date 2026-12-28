@@ -202,8 +202,8 @@ import LocalBookCore
         .overlay {
             if interfaceSheet { liveLayoutPanel.transition(.opacity) }
         }
-        .animation(reduceMotion ? nil : Animation.smooth(duration:0.3),value:interfaceSheet)
-        .animation(reduceMotion ? nil : Animation.smooth(duration:0.25),value:readerMenuVisible)
+        .animation(ReaderMotion.present(reduceMotion),value:interfaceSheet)
+        .animation(ReaderMotion.present(reduceMotion),value:readerMenuVisible)
     }
     private var liveLayoutPanel:ReaderLiveLayoutPanel {
         ReaderLiveLayoutPanel(preferences:$preferences,conversion:$cleanup.conversion,
@@ -423,7 +423,7 @@ import LocalBookCore
                 .padding(.horizontal,12).padding(.top,4)
                 .transition(.move(edge:.top).combined(with:.opacity))
             }
-        }.animation(reduceMotion ? nil:.smooth(duration:0.25),value:readerMenuVisible)
+        }.animation(ReaderMotion.present(reduceMotion),value:readerMenuVisible)
     }
     private func readerHeaderAction(_ symbol:String)->some View{
         Image(systemName:symbol).font(.system(size:19,weight:.medium)).frame(width:40,height:44)
@@ -580,7 +580,7 @@ import LocalBookCore
         }}
     }
     private func scrollDirectory(_ proxy:ScrollViewProxy,top:Bool){
-        withAnimation(reduceMotion ? nil:.smooth(duration:0.3)){
+        withAnimation(ReaderMotion.present(reduceMotion)){
             if directoryTab==0,let item=top ? directoryChapters.first:directoryChapters.last{
                 proxy.scrollTo(item.url,anchor:top ? .top:.bottom)
             }else if directoryTab==1,let item=top ? directoryBookmarks.first:directoryBookmarks.last{
@@ -919,7 +919,7 @@ import LocalBookCore
         }
         guard pages.indices.contains(page+delta) else{changeChapter(delta,lastPage:delta<0);return}
         turningForward=delta>0
-        withAnimation(layout.animation == .none || layout.animation.usesPageEffect || reduceMotion ? nil:.easeInOut(duration:preferences.controls.animationSeconds)){page+=delta}
+        withAnimation(layout.animation == .none || layout.animation.usesPageEffect || reduceMotion ? nil:ReaderMotion.turn(seconds:preferences.controls.animationSeconds,reduceMotion:reduceMotion)){page+=delta}
         scrollLineOffset=nil;anchor=pages[page].location
         if let pos=currentPosition{enqueue(position:pos,bookmark:nil)}
     }

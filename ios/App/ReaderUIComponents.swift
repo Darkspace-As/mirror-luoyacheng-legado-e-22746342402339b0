@@ -334,6 +334,19 @@ extension View{
     func readerCanvas()->some View{modifier(ReaderCanvas())}
 }
 
+enum ReaderMotion{
+    /// Continuous, lightly springy motion for toolbars and sheets.
+    static func present(_ reduceMotion:Bool)->Animation?{
+        reduceMotion ? nil:.spring(duration:0.34,bounce:0.16)
+    }
+    /// Page slides follow the reader's duration and settle without a hard stop.
+    static func turn(seconds:Double,reduceMotion:Bool)->Animation?{
+        guard !reduceMotion else{return nil}
+        let duration=seconds.isFinite ? min(0.65,max(0.18,seconds)):0.28
+        return .spring(duration:duration,bounce:0.12)
+    }
+}
+
 /// Shared navigation/control surface. Never blur the reading text itself.
 private struct ReaderGlassSurface:ViewModifier{
     let radius:CGFloat

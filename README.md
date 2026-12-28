@@ -14,6 +14,8 @@
 >
 > 冻结于 2026 年 12 月 25 日（北京时间）。保留现有功能、在研代码、测试和历史分支。只有项目负责人明确要求恢复开发后，才继续执行路线图。冻结期间不自动推进、构建或发版。
 
+> **2026-12-28 已恢复。** 产品与交互以 [AGENTS.md](AGENTS.md) 为最高优先级。设计见 [docs/DESIGN-SPEC.md](docs/DESIGN-SPEC.md)，验收见 [docs/REGRESSION-ACCEPTANCE.md](docs/REGRESSION-ACCEPTANCE.md)。从路线图 R1 继续。不自动合并、打标签或发行。
+
 阅读 iOS 是面向 iPhone 和 iPad 的原生小说阅读器。它把 Legado 书源、搜索、目录、换源和离线下载，与本地 TXT / EPUB 阅读、排版和阅读管理放在同一套界面里。长期目标是让读者从找书、导入到断网续读都能保留自己的书库、阅读位置和习惯。
 
 ## 版本与平台

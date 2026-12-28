@@ -69,6 +69,7 @@ import LocalBookCore
     @State private var turningForward=true
     @State private var openAtLastPage=false
     @State private var contentRevision=UUID()
+    @State private var layoutDrawing=""
     @State private var bookAnimation:OriginalPageAnimation?
     @State private var autoPanel=false
     @State private var grantedNetwork=false
@@ -148,20 +149,22 @@ import LocalBookCore
     }
     private var chapter:ChapterRecord?{chapters.indices.contains(position) ? chapters[position]:nil}
     var body:some View{
-        let toolbarLayer = AnyView(readerToolbar(readerCanvas))
-        let layer0 = AnyView(navigationSheets(toolbarLayer))
-        let layer1 = AnyView(selectionSheets(layer0))
-        let layer2 = AnyView(settingsSheets(layer1))
-        let layer3 = AnyView(readerToolSheets(layer2))
-        let layer4 = AnyView(automaticReading(layer3))
-        let layer5 = AnyView(contentSheets(layer4))
-        let layer6 = AnyView(directorySheet(layer5))
-        let layer7 = AnyView(bookmarkAndAccess(layer6))
-        let layer8 = AnyView(initializeReader(layer7))
-        let layer9 = AnyView(layoutObservers(layer8))
-        let layer10 = AnyView(cleanupObservers(layer9))
-        return layer10
+        // Opaque layers keep SwiftUI identity. AnyView here forced the whole
+        // reader, including the page surface, to rebuild on every menu tick.
+        readerCleanup
     }
+    private var readerCleanup:some View{cleanupObservers(readerLayoutWatch)}
+    private var readerLayoutWatch:some View{layoutObservers(readerReady)}
+    private var readerReady:some View{initializeReader(readerBookmarks)}
+    private var readerBookmarks:some View{bookmarkAndAccess(readerDirectory)}
+    private var readerDirectory:some View{directorySheet(readerContentTools)}
+    private var readerContentTools:some View{contentSheets(readerAuto)}
+    private var readerAuto:some View{automaticReading(readerTools)}
+    private var readerTools:some View{readerToolSheets(readerSettings)}
+    private var readerSettings:some View{settingsSheets(readerSelection)}
+    private var readerSelection:some View{selectionSheets(readerNavigation)}
+    private var readerNavigation:some View{navigationSheets(readerChromeBar)}
+    private var readerChromeBar:some View{readerToolbar(readerCanvas)}
     private var readerCanvas:some View{
         VStack(spacing:12){
             if content != nil,let rendered,pages.indices.contains(page){
@@ -884,8 +887,9 @@ import LocalBookCore
         jump(to:ReadingPosition(chapterURL:target.url,chapterIndex:target.index,chapterTitle:target.title,offset:0),lastPage:lastPage)
     }
     private func updateSize(_ value:CGSize){
-        guard value != size else{return}
-        acceptTurnAfter=0;size=value;rebuild()
+        let next=CGSize(width:value.width.rounded(),height:value.height.rounded())
+        guard next.width>=64,next.height>=64,next != size else{return}
+        acceptTurnAfter=0;size=next;rebuild()
     }
     private func rebuild(){
         guard let content,size.width>=64,size.height>=64 else{return}
@@ -904,9 +908,14 @@ import LocalBookCore
                     marked.addAttribute(NSAttributedString.Key(kCTUnderlineColorAttributeName as String),value:UIColor.systemOrange.cgColor,range:range)
                 }
             }
-            pages=try Paginator.pages(marked,size:size);rendered=marked
-            scrollText = continuousText(marked)
-            contentRevision=UUID()
+            let nextPages=try Paginator.pages(marked,size:size)
+            let notes=(currentBook?.readingAnnotations ?? []).lazy.filter{$0.valid && $0.position.chapterURL==chapter?.url}.map{"\($0.position.offset):\($0.length)"}.joined(separator:",")
+            let drawing="\(prefs.resolvedFontName)|\(prefs.fontSize)|\(prefs.lineSpacing)|\(prefs.paragraphSpacing)|\(prefs.theme.rawValue)|\(prefs.customBackground)|\(prefs.customForeground)|\(layout.letterSpacing)|\(layout.indent)|\(layout.justify)|\(layout.underline)|\(marked.length)|\(notes)"
+            let same=pages==nextPages && rendered?.length==marked.length && drawing==layoutDrawing
+            pages=nextPages;rendered=marked;layoutDrawing=drawing
+            if layout.animation == .scroll{scrollText=continuousText(marked)}
+            else if scrollText != nil{scrollText=nil}
+            if !same{contentRevision=UUID()}
             page=Paginator.pageIndex(for:anchor,in:pages)
         }catch{pages=[];rendered=nil;message="当前窗口无法完成分页"}
     }
